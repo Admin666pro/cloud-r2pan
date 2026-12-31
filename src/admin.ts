@@ -1064,6 +1064,74 @@ export async function handleAdminApi(
     return json({ total, page, size: perPage, rows: results ?? [] });
   }
 
+  // ═══════════ 文件夹分享 ═══════════
+  // POST   /api/admin/folder-shares        创建（body: prefix, title?, expires_hours?, max_downloads?, password?）
+  // GET    /api/admin/folder-shares        列表
+  // DELETE /api/admin/folder-shares/:id    删除
+  if (path === "/api/admin/folder-shares" && method === "POST") {
+    const body = await readJson<{
+      prefix: string;
+      title?: string | null;
+      expires_hours?: number | null;
+      max_downloads?: number | null;
+      password?: string | null;
+    }>(req);
+    // prefix 归一化：去前导 /，强制以 / 结尾
+    let prefix = (body.prefix || "").trim().replace(/^\/+/, "");
+    if (prefix && !prefix.endsWith("/")) prefix += "/";
+    if (!prefix) prefix = ""; // 空串 = 根目录
+
+    const title = typeof body.title === "string" && body.title.trim() ? body.title.trim().slice(0, 120) : null;
+    const expiresAt = body.expires_hours && body.expires_hours > 0 ? Date.now() + body.expires_hours * 3600_000 : null;
+    const maxDownloads = body.max_downloads && body.max_downloads > 0 ? Math.floor(body.max_downloads) : null;
+    const password = typeof body.password === "string" && body.password.trim() ? body.password.trim() : null;
+    const passwordHash = password ? await hashPassword(password) : null;
+    const passwordCipher = password ? await encryptSecret(password, env.admin) : null;
+
+    const id = randomId(10);
+    await env.db.prepare(
+      `INSERT INTO folder_shares(id, prefix, title, created_at, expires_at, max_downloads, password_hash, password_cipher)
+       VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
+    )
+      .bind(id, prefix, title, Date.now(), expiresAt, maxDownloads, passwordHash, passwordCipher)
+      .run();
+    return json({ ok: true, id, url: `/f/${id}` }, 201);
+  }
+
+  if (path === "/api/admin/folder-shares" && method === "GET") {
+    const { results } = await env.db.prepare(
+      `SELECT id, prefix, title, created_at, expires_at, max_downloads, download_count, revoked,
+              password_hash, password_cipher
+       FROM folder_shares ORDER BY created_at DESC`
+    ).all();
+    const now = Date.now();
+    const rows = await Promise.all(
+      (results ?? []).map(async (r: any) => ({
+        ...r,
+        has_password: !!r.password_hash,
+        password_plain: r.password_cipher ? await decryptSecret(r.password_cipher, env.admin) : null,
+        password_hash: undefined,
+        password_cipher: undefined,
+        url: `/f/${r.id}`,
+        status: r.revoked
+          ? "revoked"
+          : r.expires_at && r.expires_at < now
+            ? "expired"
+            : r.max_downloads && r.download_count >= r.max_downloads
+              ? "maxed"
+              : "active",
+      }))
+    );
+    return json({ shares: rows });
+  }
+
+  const folderShareMatch = /^\/api\/admin\/folder-shares\/([^/]+)$/.exec(path);
+  if (folderShareMatch && method === "DELETE") {
+    const r = await env.db.prepare("DELETE FROM folder_shares WHERE id = ?1").bind(folderShareMatch[1]).run();
+    if ((r.meta.changes ?? 0) === 0) return json({ error: msg(req, "分享不存在", "Share not found") }, 404);
+    return json({ ok: true });
+  }
+
   // ── 下载记录（分页 + 筛选） ────────────────────────
   if (path === "/api/admin/logs" && method === "GET") {
     const page = Math.max(1, Number(url.searchParams.get("page")) || 1);

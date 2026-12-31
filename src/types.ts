@@ -44,6 +44,26 @@ export interface ShareRow {
 }
 
 /**
+ * 文件夹分享 —— 分享一个存储前缀（整个目录）给访客浏览 / 逐个下载。
+ * 路由: /f/:id
+ */
+export interface FolderShareRow {
+  /** 分享链接 token（/f/:id） */
+  id: string;
+  /** 存储前缀（如 "photos/2024/"），以 / 结尾；空串表示根目录 */
+  prefix: string;
+  title: string | null;
+  created_at: number;
+  expires_at: number | null;
+  max_downloads: number | null;
+  download_count: number;
+  revoked: number;
+  password_hash: string | null;
+  /** 可逆加密后的密码明文，管理员事后查看 */
+  password_cipher: string | null;
+}
+
+/**
  * 直链 —— 与分享链接独立的独立表
  * 通过 POST /api/admin/direct-links 独立创建
  * 路由: /d/:id

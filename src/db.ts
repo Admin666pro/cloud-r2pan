@@ -41,6 +41,21 @@ const SCHEMA_STATEMENTS: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_shares_file ON shares(file_id)`,
   `CREATE INDEX IF NOT EXISTS idx_shares_market ON shares(is_market, revoked)`,
+  // ═══════════ 文件夹分享 ═══════════
+  // 分享一个存储前缀（整个目录）给访客浏览 / 逐个下载；不打包
+  `CREATE TABLE IF NOT EXISTS folder_shares (
+    id TEXT PRIMARY KEY,
+    prefix TEXT NOT NULL,
+    title TEXT,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER,
+    max_downloads INTEGER,
+    download_count INTEGER NOT NULL DEFAULT 0,
+    revoked INTEGER NOT NULL DEFAULT 0,
+    password_hash TEXT,
+    password_cipher TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_folder_shares_prefix ON folder_shares(prefix)`,
   `CREATE TABLE IF NOT EXISTS direct_links (
     id TEXT PRIMARY KEY,
     file_id TEXT NOT NULL,
@@ -197,7 +212,7 @@ const SCHEMA_STATEMENTS: string[] = [
 
 /** 所有预期的业务表 —— 自动建表 & 升级时都要检查 */
 export const EXPECTED_TABLES = [
-  "files", "shares", "direct_links", "download_logs", "login_logs",
+  "files", "shares", "folder_shares", "direct_links", "download_logs", "login_logs",
   "turnstile_visits", "banned_ips", "settings", "traffic_stats",
   "oauth_states", "oauth_providers", "activation_plans", "activation_codes",
   "directories", "error_logs", "upload_sessions",

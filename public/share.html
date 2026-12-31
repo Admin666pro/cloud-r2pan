@@ -277,6 +277,26 @@ h1 { font-size: 21px; font-weight: 700; letter-spacing: -.02em; word-break: brea
 .qr-box { display: flex; flex-direction: column; align-items: center; gap: 14px; margin-top: 14px; }
 .qr-box img { width: 208px; height: 208px; border-radius: 16px; background: #fff; padding: 12px; }
 .qr-url { font-size: 12px; color: rgba(255,255,255,.6); word-break: break-all; text-align: center; font-family: ui-monospace,'SF Mono',monospace; }
+
+/* ═══════ 文件夹浏览器 ═══════ */
+.fb-list { margin-top: 20px; text-align: left; max-height: 56vh; overflow: auto; border-radius: 18px;
+  background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.12); }
+.fb-item { display: flex; align-items: center; gap: 12px; padding: 13px 16px; border-bottom: 1px solid rgba(255,255,255,.06); cursor: pointer; transition: background .15s; }
+.fb-item:last-child { border-bottom: none; }
+.fb-item:hover { background: rgba(255,255,255,.07); }
+.fb-item .ic { width: 34px; height: 34px; border-radius: 10px; flex: none; display: flex; align-items: center; justify-content: center;
+  font-size: 16px; background: rgba(255,255,255,.08); }
+.fb-item .nm { flex: 1; min-width: 0; font-size: 14px; color: rgba(255,255,255,.92); word-break: break-all; }
+.fb-item .sz { font-size: 12px; color: rgba(255,255,255,.4); font-variant-numeric: tabular-nums; flex: none; }
+.fb-item .dl { flex: none; padding: 7px 14px; border-radius: 11px; border: 1px solid rgba(255,255,255,.2);
+  background: rgba(255,255,255,.1); color: #fff; font-size: 12.5px; font-weight: 600; cursor: pointer; font-family: inherit; text-decoration: none; }
+.fb-item .dl:hover { background: rgba(255,255,255,.2); }
+.fb-empty { padding: 44px 16px; text-align: center; color: rgba(255,255,255,.5); font-size: 13.5px; }
+.fb-crumbs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 16px; font-size: 13px; align-items: center; }
+.fb-crumbs a { color: #60a5fa; text-decoration: none; cursor: pointer; }
+.fb-crumbs a:hover { text-decoration: underline; }
+.fb-crumbs .sep { color: rgba(255,255,255,.3); }
+.fb-crumbs .cur { color: rgba(255,255,255,.8); }
 </style>
 </head>
 <body>
@@ -380,6 +400,14 @@ const I18N = {
     qrTitle: '扫码打开',
     qrHint: '用手机相机扫描二维码即可打开此分享链接',
     qrFail: '二维码加载失败',
+    // 文件夹分享
+    folderTitle: '分享文件夹',
+    folderFiles: '文件',
+    folderDownloadFile: '下载',
+    folderEmpty: '此文件夹为空',
+    folderOpen: '打开',
+    folderLoadFail: '目录加载失败',
+    folderBrowse: '浏览文件列表',
   },
   en: {
     pageTitle: 'Share · {site}',
@@ -459,6 +487,14 @@ const I18N = {
     qrTitle: 'Scan to open',
     qrHint: 'Scan the QR code with your phone camera to open this share',
     qrFail: 'Failed to load QR code',
+    // Folder share
+    folderTitle: 'Shared Folder',
+    folderFiles: 'Files',
+    folderDownloadFile: 'Download',
+    folderEmpty: 'This folder is empty',
+    folderOpen: 'Open',
+    folderLoadFail: 'Failed to load directory',
+    folderBrowse: 'Browse file list',
   }
 };
 
@@ -541,6 +577,9 @@ function loadQrLib(){
 }
 
 const token = location.pathname.split('/')[2];
+// 文件夹分享模式：路径以 /f/ 开头；单文件分享为 /s/
+const isFolder = location.pathname.startsWith('/f/');
+const base = isFolder ? '/f' : '/s';
 
 let TURSTILE_LOADED = false, turnstileReady = false, pendingCb = null;
 function loadTurnstileScript(onload){
@@ -577,6 +616,148 @@ async function renderTurnstile(containerEl, sitekey){
   });
 }
 
+/* ═══════════ 文件夹分享浏览器 ═══════════ */
+let _fbTicket = null;   // 密码票据（/f/:token/verify 返回）
+let _fbPath = '';        // 当前相对路径
+
+async function fbList(path){
+  let qs = '';
+  if(_fbTicket) qs += '?t=' + encodeURIComponent(_fbTicket);
+  if(path){ qs += (qs?'&':'?') + 'path=' + encodeURIComponent(path); }
+  const r = await fetch(`${base}/${token}/list${qs}`, {cache:'no-store'});
+  return r.json().catch(()=>({ok:false}));
+}
+
+function renderFolder(d, siteName){
+  const gone = {
+    gone:[t('goneTitle'), t('goneMsg')],
+    expired:[t('expiredTitle'), t('expiredMsg')],
+    maxed:[t('maxedTitle', {n: d.max_downloads}), t('maxedMsg', {n: d.max_downloads})]
+  }[d.status];
+  if(gone){ renderError(gone[0], gone[1]); return; }
+
+  const needPw = !!d.needs_password;
+
+  $('#app').innerHTML = `
+    <div class="file-icon" style="font-size:44px">📂</div>
+    <h1>${esc(d.title)}</h1>
+    <div class="meta">
+      <span>${esc(t('folderTitle'))}</span>
+      <span class="dot"></span>
+      <span>${esc(t('shared',{d:fmtTime(d.created_at)}))}</span>
+      ${d.expires_at?`<span class="dot"></span><span>${esc(t('expires',{d:fmtTime(d.expires_at)}))}</span>`:''}
+    </div>
+    ${d.quota_exceeded?`<div class="warn">${esc(t('quotaWarn'))}</div>`:''}
+    <div id="fb-body"></div>
+    <div class="hint">${esc(t('hint', {site: siteName}))}</div>`;
+
+  const body = document.getElementById('fb-body');
+
+  // 需要密码：先渲染密码框，解锁后再加载目录
+  if(needPw){
+    body.innerHTML = `
+      <div class="pw" id="fb-pw-box">
+        <div class="pw-hint">${esc(t('protected'))}</div>
+        <input type="password" id="fb-pw" placeholder="${esc(t('passwordPlaceholder'))}" autocomplete="off" enterkeyhint="done">
+        <div class="err" id="fb-pw-err"></div>
+        <a class="btn" id="fb-pw-go" href="javascript:void(0)" style="margin-top:8px">${esc(t('unlock'))}</a>
+      </div>`;
+    const go = async () => {
+      const pw = document.getElementById('fb-pw').value;
+      if(!pw) return;
+      document.getElementById('fb-pw-go').style.opacity = '.6';
+      try{
+        const r = await fetch(`${base}/${token}/verify`, { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({ password: pw }) });
+        const j = await r.json().catch(()=>({}));
+        if(r.ok && j.url){
+          _fbTicket = new URL(j.url, location.origin).searchParams.get('t');
+          await fbRenderList(d);
+        } else {
+          document.getElementById('fb-pw-err').textContent = t(j.error === 'too_many_attempts' ? 'tooManyAttempts' : 'wrongPassword');
+        }
+      }catch{ document.getElementById('fb-pw-err').textContent = t('wrongPassword'); }
+      document.getElementById('fb-pw-go').style.opacity = '';
+    };
+    document.getElementById('fb-pw-go').onclick = go;
+    document.getElementById('fb-pw')?.addEventListener('keydown', e => { if(e.key==='Enter'){ e.preventDefault(); go(); } });
+    return;
+  }
+
+  // 无密码：verify 直接发票据
+  (async () => {
+    try{
+      const r = await fetch(`${base}/${token}/verify`, { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({}) });
+      const j = await r.json().catch(()=>({}));
+      if(j.url) _fbTicket = new URL(j.url, location.origin).searchParams.get('t');
+    }catch{}
+    await fbRenderList(d);
+  })();
+}
+
+async function fbRenderList(d){
+  const body = document.getElementById('fb-body');
+  body.innerHTML = `<div class="loading" style="padding:30px 0"><div class="spinner"></div></div>`;
+  let j;
+  try{ j = await fbList(_fbPath); }catch{ j = {ok:false}; }
+  if(!j.ok){
+    body.innerHTML = `<div class="warn">${esc(t('folderLoadFail'))}</div>`;
+    return;
+  }
+  _fbPath = j.path || '';
+
+  // 面包屑
+  const crumbs = (j.crumbs||[]).map((c,i)=>{
+    const last = i === (j.crumbs.length-1);
+    return last
+      ? `<span class="cur">${esc(c.name)}</span>`
+      : `<a data-crumb="${i}">${esc(c.name)}</a>`;
+  }).join('<span class="sep">/</span>');
+
+  const entries = j.entries || [];
+  const listHtml = entries.length
+    ? entries.map(e => {
+        if(e.isDir){
+          return `<div class="fb-item" data-dir="${esc(e.name)}">
+            <div class="ic">📁</div>
+            <div class="nm">${esc(e.name)}</div>
+            <div class="sz">${esc(t('folderOpen'))} ›</div>
+          </div>`;
+        }
+        // 相对 key = 当前 path + '/' + name
+        const rel = (_fbPath ? _fbPath + '/' : '') + e.name;
+        const dlUrl = `${base}/${token}/download?key=${encodeURIComponent(rel)}${_fbTicket?'&t='+encodeURIComponent(_fbTicket):''}`;
+        return `<div class="fb-item">
+          <div class="ic" style="color:${extColor(e.name)}">${esc((extOf(e.name)||'FILE').toUpperCase())}</div>
+          <div class="nm">${esc(e.name)}</div>
+          <div class="sz">${esc(fmtSize(e.size))}</div>
+          <a class="dl" href="${dlUrl}">⬇ ${esc(t('folderDownloadFile'))}</a>
+        </div>`;
+      }).join('')
+    : `<div class="fb-empty">${esc(t('folderEmpty'))}</div>`;
+
+  body.innerHTML = `
+    <div class="fb-crumbs">${crumbs}</div>
+    <div class="fb-list">${listHtml}</div>
+    ${j.truncated?`<div class="hint" style="text-align:center;margin-top:10px">…</div>`:''}`;
+
+  // 面包屑导航
+  body.querySelectorAll('[data-crumb]').forEach(a=>{
+    a.onclick = async () => {
+      const i = Number(a.dataset.crumb);
+      _fbPath = (j.crumbs[i]?.path) || '';
+      await fbRenderList(d);
+    };
+  });
+  // 目录下钻
+  body.querySelectorAll('[data-dir]').forEach(it=>{
+    it.onclick = async () => {
+      const next = _fbPath ? _fbPath + '/' + it.dataset.dir : it.dataset.dir;
+      _fbPath = next;
+      await fbRenderList(d);
+    };
+  });
+}
+
 async function boot(){
   // OAuth callback 返回的错误参数 → 页面顶部提示
   const params = new URLSearchParams(location.search);
@@ -585,7 +766,7 @@ async function boot(){
   let info;
   let oauthProviders = [];
   try{
-    const r = await fetch(`/s/${token}/info`, {cache:'no-store'});
+    const r = await fetch(`${base}/${token}/info`, {cache:'no-store'});
     if(!r.ok) throw 0;
     info = await r.json();
   }catch{ renderError(t('notFoundTitle'), t('notFoundMsg')); return; }
@@ -602,6 +783,7 @@ async function boot(){
   const siteName = info.site_title || 'cloud-r2pan';
   document.title = t('pageTitle', {site: siteName});
   $('#brand-text').innerHTML = `Powered by <b>${esc(siteName)}</b>`;
+  if(isFolder){ renderFolder(info, siteName); return; }
   render(info, siteName, oauthErr, oauthProviders);
 }
 

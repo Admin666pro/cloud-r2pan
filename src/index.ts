@@ -3,7 +3,8 @@ import { ensureSchema, writeErrorLog } from "./db";
 import { parseUA } from "./ua";
 import { handleAdminApi } from "./admin";
 import { handleDownload, handleDirectDownload, handleShareInfo, handleVerify, handlePreviewOpen, handlePreviewRaw, handlePreviewZip } from "./public";
-import { serveAdminPage, serveSharePage, serveMarketPage, errorPage } from "./pages";
+import { handleFolderInfo, handleFolderVerify, handleFolderList, handleFolderDownload } from "./foldershare";
+import { serveAdminPage, serveSharePage, serveMarketPage, serveFolderPage, errorPage } from "./pages";
 // 全球分布地球仪的内置地球贴图（二进制模块，见 wrangler 的 Data 规则）
 import earthDayTexture from "./assets/earth-day.jpg";
 import {
@@ -335,6 +336,44 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     }
     await ensureSchema(env);
     return handleDirectDownload(req, env, ctx, directMatch[1]);
+  }
+
+  // ══════════════════════════════════════════════════════════════
+  // 文件夹分享 /f/:token —— 独立路由，分享整个存储目录给访客浏览 / 逐个下载
+  //   GET  /f/:token          → 分享页 HTML（文件夹浏览器）
+  //   GET  /f/:token/info     → 元信息 JSON
+  //   POST /f/:token/verify   → 校验密码（可选 Turnstile）→ 颁发令牌
+  //   GET  /f/:token/list     → 列目录（?path=&t=）
+  //   GET  /f/:token/download → 下载某个文件（?key=&t=）
+  // ══════════════════════════════════════════════════════════════
+  const folderMatch = /^\/f\/([A-Za-z0-9]+)(\/.*)?$/.exec(path);
+  if (folderMatch) {
+    await ensureSchema(env);
+    const token = folderMatch[1];
+    const sub = folderMatch[2] ?? "";
+    if (sub === "" || sub === "/") {
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        return new Response("Method Not Allowed", { status: 405 });
+      }
+      return serveFolderPage(req);
+    }
+    if (sub === "/info") {
+      if (req.method !== "GET" && req.method !== "HEAD") return new Response("Method Not Allowed", { status: 405 });
+      return handleFolderInfo(req, env, token);
+    }
+    if (sub === "/verify") {
+      if (req.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
+      return handleFolderVerify(req, env, token);
+    }
+    if (sub === "/list") {
+      if (req.method !== "GET" && req.method !== "HEAD") return new Response("Method Not Allowed", { status: 405 });
+      return handleFolderList(req, env, token);
+    }
+    if (sub === "/download") {
+      if (req.method !== "GET" && req.method !== "HEAD") return new Response("Method Not Allowed", { status: 405 });
+      return handleFolderDownload(req, env, ctx, token);
+    }
+    return notFound(req);
   }
 
   // ══════════════════════════════════════════════════════════════
