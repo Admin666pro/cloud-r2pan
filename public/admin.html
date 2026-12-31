@@ -2714,6 +2714,77 @@ function openShareModal(fileId){
   };
 }
 
+/* ═══════════ 创建文件夹分享弹窗 ═══════════ */
+function openFolderShareModal(prefix){
+  const isZh = LANG === "zh";
+  openModal(`
+    <h3>📂 ${isZh?'分享此文件夹':'Share this folder'}</h3>
+    <div class="sub">${isZh?'访客可浏览并下载该目录下的所有文件':'Visitors can browse and download all files in this directory'}</div>
+    <div class="field">
+      <label>${isZh?'分享路径':'Path'}</label>
+      <input type="text" id="fs-prefix" value="${esc(prefix)}" placeholder="${isZh?'如 photos/2024/':'e.g. photos/2024/'}" style="font-family:ui-monospace,'SF Mono',monospace">
+      <div class="tip">${isZh?'以 / 结尾；留空表示根目录':'End with /; leave empty for root'}</div>
+    </div>
+    <div class="field">
+      <label>${isZh?'显示标题（可选）':'Title (optional)'}</label>
+      <input type="text" id="fs-title" placeholder="${isZh?'如 2024 旅行照片':'e.g. 2024 Travel Photos'}">
+    </div>
+    <div class="field">
+      <label>${esc(t('validity'))}</label>
+      <select id="fs-exp" style="width:100%;padding:12px 14px;border-radius:14px;font-size:15px;font-family:inherit;color:var(--text);background:var(--sf-input);border:1px solid var(--stroke-strong);outline:none">
+        <option value="0" style="color:#111">${esc(t('perm'))}</option>
+        <option value="1" style="color:#111">${esc(t('h1'))}</option>
+        <option value="24" style="color:#111">${esc(t('d1'))}</option>
+        <option value="168" style="color:#111">${esc(t('d7'))}</option>
+        <option value="720" style="color:#111">${esc(t('d30'))}</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>${esc(t('sharePassword'))}</label>
+      <input type="text" id="fs-pwd" placeholder="${esc(t('sharePasswordPh'))}" autocomplete="off">
+    </div>
+    <div class="field">
+      <label>${esc(t('maxDownloadsLabel'))}</label>
+      <input type="number" id="fs-max" min="0" placeholder="${esc(t('unlimitedPlaceholder'))}">
+    </div>
+    <div class="actions">
+      <button class="btn" data-x>${esc(t('cancel'))}</button>
+      <button class="btn primary" id="fs-create">${esc(t('generate'))}</button>
+    </div>`);
+  $('[data-x]').onclick = closeModal;
+  $('#fs-create').onclick = async () => {
+    const pfx = $('#fs-prefix').value.trim().replace(/^\/+/, '');
+    const title = $('#fs-title').value.trim() || null;
+    const exp = Number($('#fs-exp').value) || null;
+    const max = Number($('#fs-max').value) || null;
+    const password = $('#fs-pwd').value.trim() || null;
+    try{
+      const r = await api('/api/admin/folder-shares', { method:'POST', body: JSON.stringify({ prefix: pfx, title, expires_hours: exp, max_downloads: max, password }) });
+      const url = location.origin + r.url;
+      openModal(`
+        <h3>✅ ${isZh?'文件夹分享已创建':'Folder share created'}</h3>
+        <div class="sub">${isZh?'访客可打开以下链接浏览文件':'Visitors can open this link to browse files'}</div>
+        <div style="display:flex;flex-direction:column;gap:14px">
+          <div>
+            <div style="font-size:12px;color:rgba(255,255,255,.5);margin-bottom:6px">${isZh?'分享链接':'Share link'}</div>
+            <div class="link-box">
+              <input readonly value="${esc(url)}" onclick="this.select()">
+              <button class="btn primary" data-copy="${esc(url)}">${esc(t('copy'))}</button>
+            </div>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="btn" data-x>${esc(t('close'))}</button>
+          <button class="btn" data-qr="${esc(r.url)}">${esc(t('showQr'))}</button>
+          <button class="btn primary" id="fs-open">${esc(t('preview'))}</button>
+        </div>`);
+      document.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => copyText(b.dataset.copy));
+      document.querySelectorAll('[data-qr]').forEach(b => b.onclick = () => openQrModal(b.dataset.qr));
+      $('[data-x]').onclick = closeModal;
+      $('#fs-open').onclick = () => window.open(r.url, '_blank');
+    }catch(e){ toast(e.message, 'err'); }
+  };
+}
 
 /* ═══════════ 创建直链弹窗 ═══════════ */
 function openDirectModal(fileId){
@@ -2832,6 +2903,7 @@ async function loadStorage(){
               </div>
             </div>
             <div style="display:flex;gap:8px">
+              <button class="btn sm primary" id="stg-share-folder">📂 ${isZh?'分享此文件夹':'Share folder'}</button>
               <button class="btn sm" id="stg-refresh">🔄 ${isZh?'刷新':'Refresh'}</button>
               <button class="btn sm danger" id="stg-delete-sel">🗑️ ${isZh ? '删除选中' : 'Delete Selected'}</button>
             </div>
@@ -2884,6 +2956,7 @@ async function loadStorage(){
       // ── 事件绑定（只绑一次成功渲染后） ──
       document.getElementById('stg-refresh')?.addEventListener('click', () => { _stgMarker = undefined; render(); });
       document.getElementById('stg-load-more')?.addEventListener('click', () => { render(); });
+      document.getElementById('stg-share-folder')?.addEventListener('click', () => openFolderShareModal(_stgPrefix || ''));
 
       document.querySelectorAll('.stg-bc').forEach(a => {
         a.addEventListener('click', () => {
@@ -2940,7 +3013,13 @@ async function loadStorage(){
 
 /* ═══════════ 分享 ═══════════ */
 async function loadShares(){
-  const { shares } = await api('/api/admin/shares');
+  const isZh = LANG === "zh";
+  const [res, folderRes] = await Promise.all([
+    api('/api/admin/shares'),
+    api('/api/admin/folder-shares').catch(()=>({shares:[]})),
+  ]);
+  const shares = res.shares;
+  const fShares = folderRes.shares || [];
   const STATUS_KEY = { active:'stActive', expired:'stExpired', revoked:'stRevoked', maxed:'stMaxed' };
   $('#view').innerHTML = `
     <div class="glass section">
@@ -2967,7 +3046,35 @@ async function loadShares(){
         }).join('')}
         </tbody>
       </table></div>` : `<div class="empty"><div class="icon">🔗</div>${esc(t('noShares'))}</div>`}
+    </div>
+
+    <div class="glass section" style="margin-top:18px">
+      <div class="section-title"><h2>📂 ${esc(isZh?'文件夹分享':'Folder Shares')}（${fShares.length}）</h2>
+        <button class="btn sm primary" id="new-folder-share">＋ ${esc(isZh?'新建':'New')}</button></div>
+      ${fShares.length ? `
+      <div style="overflow-x:auto"><table class="tbl">
+        <thead><tr><th>${esc(isZh?'标题':'Title')}</th><th>${esc(isZh?'路径':'Path')}</th><th>${esc(t('passwordCol'))}</th><th>${esc(t('colDownloads'))} / ${esc(t('colLimit'))}</th><th>${esc(t('colCreated'))}</th><th>${esc(t('colExpires'))}</th><th>${esc(t('colStatus'))}</th><th style="width:130px">${esc(t('colActions'))}</th></tr></thead>
+        <tbody>${fShares.map(s => {
+          const pw = s.has_password ? (s.password_plain || '') : null;
+          const pfx = s.prefix || '/';
+          return `
+          <tr>
+            <td class="name-cell">📁 ${esc(s.title || pfx)}</td>
+            <td class="mono" style="font-size:12px">${esc(pfx)}</td>
+            <td class="mono">${pw ? `<span id="fpw-${s.id}" style="font-family:ui-monospace,'SF Mono',monospace;color:#fde68a">••••••</span>
+              <button class="btn sm" data-fpw="${s.id}" data-val="${esc(pw)}" style="padding:2px 8px;font-size:11px;margin-left:4px">👁</button>` : `<span style="color:var(--text-3)">—</span>`}</td>
+            <td class="num">${s.download_count} / ${s.max_downloads ?? '∞'}</td>
+            <td class="num">${fmtTime(s.created_at)}</td>
+            <td class="num">${s.expires_at ? fmtTime(s.expires_at) : esc(t('forever'))}</td>
+            <td><span class="tag ${s.status}"><i></i>${esc(t(STATUS_KEY[s.status]))}</span></td>
+            <td><button class="btn sm" data-qr="/f/${s.id}">QR</button> <button class="btn sm danger" data-frv="${s.id}">${esc(t('revoke'))}</button></td>
+          </tr>`;
+        }).join('')}
+        </tbody>
+      </table></div>` : `<div class="empty"><div class="icon">📂</div>${esc(isZh?'还没有文件夹分享':'No folder shares yet')}</div>`}
     </div>`;
+
+  $('#new-folder-share')?.addEventListener('click', () => openFolderShareModal(''));
   $('#cleanup-shares').onclick = async () => {
     if(!(await confirmDialog(t('confirmCleanupT'), t('confirmCleanupD'), false))) return;
     const r = await api('/api/admin/shares/cleanup', { method:'POST' });
@@ -3003,6 +3110,22 @@ async function loadShares(){
   // 复制直链
   $$('[data-cdirect]').forEach(b => {
     b.onclick = () => copyText(b.dataset.cdirect);
+  });
+  // 文件夹分享：撤销
+  $$('[data-frv]').forEach(b => b.onclick = async () => {
+    if(!(await confirmDialog(t('confirmRevokeT'), t('confirmRevokeD')))) return;
+    await api(`/api/admin/folder-shares/${b.dataset.frv}`, { method:'DELETE' });
+    toast(t('shareRevoked'));
+    loadShares();
+  });
+  // 文件夹分享：密码显示/隐藏
+  $$('[data-fpw]').forEach(b => {
+    b.onclick = () => {
+      const id = b.dataset.fpw, val = b.dataset.val;
+      const el = $(`#fpw-${id}`);
+      if(el.textContent === '••••••') { el.textContent = val; b.textContent = '🙈'; }
+      else { el.textContent = '••••••'; b.textContent = '👁'; }
+    };
   });
 }
 

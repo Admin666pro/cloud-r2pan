@@ -116,6 +116,17 @@ export async function serveMarketPage(req?: Request): Promise<Response> {
   return new Response(marketHTML, { headers });
 }
 
+/**
+ * 文件夹分享页 —— 复用 share.html（已有密码 / Turnstile / QR / i18n / 液态玻璃样式）。
+ * 前端通过 location.pathname 前缀 /f/ 判断为「文件夹浏览」模式。
+ */
+export async function serveFolderPage(req?: Request): Promise<Response> {
+  if (req) return serveStaticHTML(shareHTML, req);
+  const headers = new Headers({ "content-type": "text/html;charset=utf-8", "cache-control": "no-store" });
+  addSecurityHeaders(headers);
+  return new Response(shareHTML, { headers });
+}
+
 function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!)
